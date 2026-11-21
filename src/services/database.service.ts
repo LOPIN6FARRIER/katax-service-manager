@@ -301,7 +301,14 @@ class RedisAdapter implements DatabaseAdapter {
     if (!isRedisClientLike(pool)) {
       throw new Error('Invalid Redis client instance');
     }
-    return await pool.sendCommand(args);
+    // RedisArg includes `number` for caller convenience (TTLs, MAXLEN, scores,
+    // etc. read naturally as numbers), but node-redis's sendCommand() rejects
+    // anything that isn't a string or Buffer — every numeric arg has to be
+    // stringified here, once, instead of at every call site (CacheService.set
+    // ttl, .expire seconds, .incrBy increment, RedisTransport.maxLen all hit
+    // this before the fix: "arguments[N] must be of type string | Buffer").
+    const coerced = args.map((arg) => (typeof arg === 'number' ? String(arg) : arg));
+    return await pool.sendCommand(coerced);
   }
 }
 

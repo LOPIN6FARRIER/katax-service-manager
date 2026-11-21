@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.6.2] - 2026-11-20
+
+### 🐛 Fixed — numeric Redis args rejected by node-redis
+
+`RedisAdapter.redis()` forwarded its `args` straight into `sendCommand()`, which only accepts
+`string | Buffer` — any numeric argument threw `"arguments[N] must be of type string | Buffer, got
+number instead"`. This broke every raw `redis()` call that passed a number, and anything built on
+top of it:
+
+- `RedisTransport({ maxLen: 10000 })` — threw on **every single log**, not only once trimming
+  actually kicked in (`MAXLEN` is pushed into the `XADD` args unconditionally whenever `maxLen` is
+  set). Hit 11 production APIs that had just started using `maxLen` to cap their log streams.
+- `CacheService.set(key, value, ttl)`, `.expire(key, seconds)`, `.incrBy(key, increment)` — same
+  failure, any caller passing a number.
+
+Fixed once at the root: `RedisAdapter.redis()` now coerces every numeric arg to a string before
+calling `sendCommand()`. No call site needs its own `String(...)`/cast anymore — `RedisTransport`'s
+`maxLen`, `CacheService`'s numeric params, and any future raw `redis(...)` call all go through this
+same method. Added a regression test (`database.service.test.ts`) that exercises the real
+`RedisAdapter` (not a mock) and asserts every arg reaching `sendCommand` is a string.
+
+**Previous workaround no longer needed**: code that cast `maxLen`/ttl/etc to a string
+(`'20000' as unknown as number`) to avoid this can drop the cast once on 0.6.2 — kept for now since
+it's harmless and some callers may be on an older version.
+
 ## [0.6.1] - 2026-09-10
 
 ### 🐛 Fixed — "result is not iterable" crash in the Redis Stream bridge

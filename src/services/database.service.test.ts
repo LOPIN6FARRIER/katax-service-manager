@@ -119,4 +119,47 @@ describe('DatabaseService', () => {
       'redis() method is only available for Redis connections'
     );
   });
+
+  it('stringifies numeric args before sendCommand (node-redis rejects numbers)', async () => {
+    // Through the real RedisAdapter (not mocked like the tests above), so this
+    // actually exercises the coercion in RedisAdapter.redis() — a plain
+    // number (TTL, MAXLEN, INCRBY amount, ...) used to reach node-redis's
+    // sendCommand() as-is and throw "arguments[N] must be of type string |
+    // Buffer" (RedisTransport.maxLen, CacheService.set/expire/incrBy).
+    const sendCommand = vi.fn(async () => 'OK');
+    vi.doMock('redis', () => ({
+      createClient: () => ({
+        connect: async () => undefined,
+        ping: async () => undefined,
+        quit: async () => undefined,
+        sendCommand,
+      }),
+    }));
+
+    const service = new DatabaseService({
+      name: 'cache',
+      type: 'redis',
+      connection: { host: 'localhost', port: 6379 },
+    });
+    await service.init();
+
+    await service.redis('XADD', 'katax:logs', 'MAXLEN', '~', 20000, '*', 'level', 'info');
+
+    expect(sendCommand).toHaveBeenCalledWith([
+      'XADD',
+      'katax:logs',
+      'MAXLEN',
+      '~',
+      '20000',
+      '*',
+      'level',
+      'info',
+    ]);
+    for (const arg of sendCommand.mock.calls[0][0]) {
+      expect(typeof arg === 'number').toBe(false);
+    }
+
+    vi.doUnmock('redis');
+    await service.close();
+  });
 });
