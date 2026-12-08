@@ -1,13 +1,18 @@
 import { hostname, networkInterfaces } from 'os';
-import { type IRedisDatabase, type IWebSocketService } from '../types.js';
+import {
+  toRedisCommandable,
+  toSocketEmitter,
+  type RedisSource,
+  type SocketSource,
+} from './adapters.js';
 
 /**
  * Register current app version into a Redis Stream (katax:events)
- * @param db - IRedisDatabase connection
+ * @param source - node-redis client (createClient()) or katax-managed Redis connection
  * @param opts - fields to include (app, version, port, extra)
  */
 export async function registerVersionToRedis(
-  db: IRedisDatabase,
+  source: RedisSource,
   opts: {
     app?: string;
     version?: string;
@@ -15,6 +20,7 @@ export async function registerVersionToRedis(
     extra?: Record<string, unknown>;
   } = {}
 ): Promise<void> {
+  const db = toRedisCommandable(source);
   const app =
     opts.app ?? process.env['KATAX_APP_NAME'] ?? process.env['npm_package_name'] ?? 'unknown';
   const version = opts.version ?? process.env['npm_package_version'] ?? '0.0.0';
@@ -72,7 +78,7 @@ function getLocalIp(): string | null {
  * Returns a stop function to cancel the heartbeat.
  */
 export function startHeartbeat(
-  db: IRedisDatabase,
+  source: RedisSource,
   opts: {
     app: string;
     port?: number | string;
@@ -87,10 +93,12 @@ export function startHeartbeat(
      */
     onError?: (error: unknown, stage: 'redis' | 'socket') => void;
   },
-  socket?: IWebSocketService
+  socketSource?: SocketSource
 ): {
   stop: () => void;
 } {
+  const db = toRedisCommandable(source);
+  const socket = socketSource ? toSocketEmitter(socketSource) : undefined;
   const app = opts.app;
   const version = opts.version ?? process.env['npm_package_version'] ?? '0.0.0';
   const pid = process.pid;
@@ -144,7 +152,7 @@ export function startHeartbeat(
  * Stores a hash at `katax:project:<app>` and adds the app to the `katax:projects` set.
  */
 export async function registerProjectInRedis(
-  db: IRedisDatabase,
+  source: RedisSource,
   opts: {
     app?: string;
     version?: string;
@@ -152,6 +160,7 @@ export async function registerProjectInRedis(
     extra?: Record<string, unknown>;
   } = {}
 ): Promise<void> {
+  const db = toRedisCommandable(source);
   const app =
     opts.app ?? process.env['KATAX_APP_NAME'] ?? process.env['npm_package_name'] ?? 'unknown';
   const version = opts.version ?? process.env['npm_package_version'] ?? '0.0.0';

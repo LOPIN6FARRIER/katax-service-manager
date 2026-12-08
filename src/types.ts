@@ -56,6 +56,39 @@ export interface KataxInitConfig {
    * When provided, katax will auto-register with your registry via HTTP
    */
   registry?: RegistryConfig;
+
+  /**
+   * Max time (ms) a SIGTERM/SIGINT shutdown may take before the process
+   * exits with code 1 anyway, so a hung close() can't keep PM2 waiting.
+   * @default 15000
+   */
+  shutdownTimeoutMs?: number;
+}
+
+/**
+ * Anything with a lifecycle the app owns (a pg Pool, a node-redis client,
+ * a socket.io Server, cron jobs, the HTTP server) registered with
+ * `katax.register(name, resource)`.
+ */
+export interface KataxResource {
+  /**
+   * Called on shutdown. Resources close in reverse registration order
+   * (last registered closes first): register the HTTP server last so it
+   * stops taking requests before the databases close.
+   */
+  close?: () => Promise<unknown> | unknown;
+
+  /**
+   * Included in katax.healthCheck(). Throwing or returning false marks the
+   * resource unhealthy; anything else counts as healthy.
+   */
+  health?: () => Promise<boolean | void> | boolean | void;
+
+  /**
+   * Max time (ms) for close(), and for health() inside healthCheck().
+   * @default 5000
+   */
+  timeoutMs?: number;
 }
 
 /**
@@ -175,6 +208,8 @@ export interface HealthCheckResult {
     databases: Record<string, boolean>;
     sockets: Record<string, boolean>;
     cron: boolean;
+    /** Resources registered with katax.register() that define health() */
+    resources: Record<string, boolean>;
   };
 
   /**
@@ -220,6 +255,8 @@ export interface LoggerConfig {
 
 /**
  * Database configuration
+ * @deprecated Since 0.7.0, removed in 1.0.0 (not before 2027-03-08). Create the client in your app
+ *   (katax-cli: src/infra/*) and register it with katax.register().
  */
 export interface DatabaseConfig {
   /**
@@ -335,6 +372,8 @@ export interface PoolConfig {
 
 /**
  * WebSocket service configuration
+ * @deprecated Since 0.7.0, removed in 1.0.0 (not before 2027-03-08). Create the client in your app
+ *   (katax-cli: src/infra/*) and register it with katax.register().
  */
 export interface WebSocketConfig {
   /**
@@ -605,6 +644,8 @@ export interface ILoggerService {
 
 /**
  * Database service interface
+ * @deprecated Since 0.7.0, removed in 1.0.0 (not before 2027-03-08). Create the client in your app
+ *   (katax-cli: src/infra/*) and register it with katax.register().
  */
 export interface IDatabaseService {
   /**
@@ -650,6 +691,9 @@ export interface IDatabaseService {
 /**
  * Typed view for SQL databases (PostgreSQL / MySQL).
  * Obtain via `db.asSql()` or directly from `katax.database({ type: 'postgresql', ... })`.
+ *
+ * @deprecated Since 0.7.0, removed in 1.0.0 (not before 2027-03-08). Create the client in your app
+ *   (katax-cli: src/infra/*) and register it with katax.register().
  */
 export interface ISqlDatabase extends Omit<IDatabaseService, 'query' | 'redis'> {
   readonly config: DatabaseConfig;
@@ -662,6 +706,9 @@ export interface ISqlDatabase extends Omit<IDatabaseService, 'query' | 'redis'> 
 /**
  * Typed view for MongoDB databases.
  * Obtain via `db.asMongo()` or directly from `katax.database({ type: 'mongodb', ... })`.
+ *
+ * @deprecated Since 0.7.0, removed in 1.0.0 (not before 2027-03-08). Create the client in your app
+ *   (katax-cli: src/infra/*) and register it with katax.register().
  */
 export interface IMongoDatabase extends Omit<IDatabaseService, 'query' | 'redis'> {
   readonly config: DatabaseConfig;
@@ -672,6 +719,9 @@ export interface IMongoDatabase extends Omit<IDatabaseService, 'query' | 'redis'
 /**
  * Typed view for Redis databases.
  * Obtain via `db.asRedis()` or directly from `katax.database({ type: 'redis', ... })`.
+ *
+ * @deprecated Since 0.7.0, removed in 1.0.0 (not before 2027-03-08). Create the client in your app
+ *   (katax-cli: src/infra/*) and register it with katax.register().
  */
 export interface IRedisDatabase extends Omit<IDatabaseService, 'query' | 'redis'> {
   readonly config: DatabaseConfig;

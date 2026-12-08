@@ -19,30 +19,22 @@ export class LifecycleService {
     const { logger, databases, sockets, cronService, hooks } = params;
     let { registry } = params;
 
-    await hooks?.beforeShutdown?.();
-
     logger.info({ message: 'Shutting down Katax services...' });
     const errors: Array<{ service: string; error: unknown }> = [];
 
-    if (databases.size > 0) {
-      logger.info({ message: `Closing ${databases.size} database connection(s)...` });
-      const dbCloseResults = await Promise.allSettled(
-        Array.from(databases.entries()).map(async ([name, db]) => {
-          await db.close();
-          return name;
-        })
-      );
-
-      for (const result of dbCloseResults) {
-        if (result.status === 'fulfilled') {
-          logger.info({ message: `Database '${result.value}' closed` });
-        } else {
-          logger.error({ message: 'Failed to close database', err: result.reason });
-          errors.push({ service: 'database', error: result.reason });
-          await hooks?.onError?.('database.close', result.reason);
-        }
+    // Stop producers before closing what they write to: cron jobs first,
+    // then sockets, then the databases they all depend on.
+    // cronService is only created lazily on the first katax.cron() call -
+    // an app that never used it has nothing to stop here.
+    if (cronService) {
+      try {
+        cronService.stopAll();
+        logger.info({ message: 'Cron jobs stopped' });
+      } catch (error) {
+        logger.error({ message: 'Failed to stop cron jobs', err: error });
+        errors.push({ service: 'cron', error });
+        await hooks?.onError?.('cron.stopAll', error);
       }
-      databases.clear();
     }
 
     if (sockets.size > 0) {
@@ -66,17 +58,25 @@ export class LifecycleService {
       sockets.clear();
     }
 
-    // cronService is only created lazily on the first katax.cron() call -
-    // an app that never used it has nothing to stop here.
-    if (cronService) {
-      try {
-        cronService.stopAll();
-        logger.info({ message: 'Cron jobs stopped' });
-      } catch (error) {
-        logger.error({ message: 'Failed to stop cron jobs', err: error });
-        errors.push({ service: 'cron', error });
-        await hooks?.onError?.('cron.stopAll', error);
+    if (databases.size > 0) {
+      logger.info({ message: `Closing ${databases.size} database connection(s)...` });
+      const dbCloseResults = await Promise.allSettled(
+        Array.from(databases.entries()).map(async ([name, db]) => {
+          await db.close();
+          return name;
+        })
+      );
+
+      for (const result of dbCloseResults) {
+        if (result.status === 'fulfilled') {
+          logger.info({ message: `Database '${result.value}' closed` });
+        } else {
+          logger.error({ message: 'Failed to close database', err: result.reason });
+          errors.push({ service: 'database', error: result.reason });
+          await hooks?.onError?.('database.close', result.reason);
+        }
       }
+      databases.clear();
     }
 
     if (registry) {

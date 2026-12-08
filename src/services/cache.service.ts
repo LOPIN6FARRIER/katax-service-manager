@@ -1,11 +1,16 @@
-import type { IRedisDatabase } from '../types.js';
+import { toRedisCommandable, type RedisCommandable, type RedisSource } from '../utils/adapters.js';
 
 /**
  * Cache service implementation using Redis
  * Provides high-level cache operations with automatic JSON serialization
  */
 export class CacheService {
-  constructor(private readonly redis: IRedisDatabase) {}
+  private readonly redis: RedisCommandable;
+
+  /** Accepts a node-redis client (createClient()) or a katax-managed Redis connection. */
+  constructor(source: RedisSource) {
+    this.redis = toRedisCommandable(source);
+  }
 
   /**
    * Get a value from cache

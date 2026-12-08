@@ -3,7 +3,7 @@
  * Runtime service container for Node.js applications
  */
 
-export { Katax, katax } from './katax.js';
+export { Katax, katax, type HeartbeatOptions } from './katax.js';
 export {
   KataxServiceError,
   KataxConfigError,
@@ -17,6 +17,7 @@ export type {
   KataxConfig,
   KataxInitConfig,
   KataxLifecycleHooks,
+  KataxResource,
   HealthCheckResult,
   RegistryConfig,
   RegistryHandler,
@@ -73,3 +74,13 @@ export {
   startHeartbeat,
   registerProjectInRedis,
 } from './utils/registration.js';
+export {
+  toRedisCommandable,
+  toSocketEmitter,
+  type RedisSource,
+  type RedisCommandable,
+  type NativeRedisClientLike,
+  type SocketSource,
+  type SocketIOServerLike,
+} from './utils/adapters.js';
+export { DEPRECATION_DEADLINE } from './utils/deprecation.js';

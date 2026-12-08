@@ -1,8 +1,6 @@
-import pino from 'pino';
-import type { ICronService, CronJobConfig } from '../types.js';
+import type { ICronService, CronJobConfig, ILoggerService } from '../types.js';
+import { toPinoStyleLogger, type PinoStyleLogger } from '../utils/adapters.js';
 import type NodeCron from 'node-cron';
-
-const logger = pino({ name: 'katax:cron' });
 
 /**
  * node-cron is an optional peer dependency — only apps that actually call
@@ -15,7 +13,9 @@ type CronModule = typeof NodeCron;
 let cronModulePromise: Promise<CronModule> | null = null;
 function loadCronModule(): Promise<CronModule> {
   if (!cronModulePromise) {
-    cronModulePromise = import('node-cron').then((mod) => (mod as { default?: CronModule }).default ?? mod);
+    cronModulePromise = import('node-cron').then(
+      (mod) => (mod as { default?: CronModule }).default ?? mod
+    );
   }
   return cronModulePromise;
 }
@@ -70,13 +70,18 @@ interface JobState {
 export class CronService implements ICronService {
   private jobs: Map<string, JobState> = new Map();
   private initialized = false;
+  private readonly log: PinoStyleLogger;
+
+  constructor(logger?: ILoggerService) {
+    this.log = toPinoStyleLogger('katax:cron', logger);
+  }
 
   private async runOnInitJob(name: string, jobState: JobState): Promise<void> {
-    logger.info({ job: name }, 'Running job on init');
+    this.log.info({ job: name }, 'Running job on init');
     try {
       await Promise.resolve(jobState.config.task());
     } catch (error) {
-      logger.error({ job: name, err: error }, 'Error running job on init');
+      this.log.error({ job: name, err: error }, 'Error running job on init');
     }
   }
 
@@ -168,12 +173,12 @@ export class CronService implements ICronService {
     }
 
     if (!this.isJobEnabled(jobState.config)) {
-      logger.warn({ job: name }, 'Job is disabled, skipping start');
+      this.log.warn({ job: name }, 'Job is disabled, skipping start');
       return;
     }
 
     if (jobState.running) {
-      logger.warn({ job: name }, 'Job is already running');
+      this.log.warn({ job: name }, 'Job is already running');
       return;
     }
 
@@ -193,7 +198,7 @@ export class CronService implements ICronService {
       jobState.task.stop();
       jobState.task = null;
       jobState.running = false;
-      logger.info({ job: name }, 'Stopped job');
+      this.log.info({ job: name }, 'Stopped job');
     }
   }
 
@@ -220,7 +225,7 @@ export class CronService implements ICronService {
         jobState.running = false;
       }
     }
-    logger.info('All cron jobs stopped');
+    this.log.info('All cron jobs stopped');
   }
 
   /**
@@ -238,7 +243,7 @@ export class CronService implements ICronService {
     try {
       return config.enabled();
     } catch (error) {
-      logger.error({ job: config.name, err: error }, 'Error evaluating enabled function');
+      this.log.error({ job: config.name, err: error }, 'Error evaluating enabled function');
       return false;
     }
   }
@@ -253,11 +258,11 @@ export class CronService implements ICronService {
     const task = cron.schedule(
       config.schedule,
       async () => {
-        logger.debug({ job: name, schedule: config.schedule }, 'Executing job');
+        this.log.debug({ job: name, schedule: config.schedule }, 'Executing job');
         try {
           await Promise.resolve(config.task());
         } catch (error) {
-          logger.error({ job: name, err: error }, 'Error executing job');
+          this.log.error({ job: name, err: error }, 'Error executing job');
         }
       },
       {
@@ -269,6 +274,6 @@ export class CronService implements ICronService {
 
     jobState.task = task;
     jobState.running = true;
-    logger.info({ job: name, schedule: config.schedule }, 'Started job');
+    this.log.info({ job: name, schedule: config.schedule }, 'Started job');
   }
 }
