@@ -609,6 +609,15 @@ export interface ILoggerService {
   fatal(log: LogMessage, config?: LogConfig): void;
 
   /**
+   * Like console.log: pass any values, no `{ message }` object needed.
+   * Formatted with util.format and logged at info level (also to transports).
+   *
+   * @example
+   * katax.logger.log('user', user, 'items:', items.length);
+   */
+  log(...args: unknown[]): void;
+
+  /**
    * Create a child logger with additional context
    * @param bindings - Key-value pairs to include in all logs
    */

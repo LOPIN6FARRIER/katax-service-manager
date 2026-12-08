@@ -140,6 +140,7 @@ describe('Katax lifecycle hooks', () => {
       warn: vi.fn(),
       error: vi.fn(),
       fatal: vi.fn(),
+      log: vi.fn(),
       child: vi.fn(() => loggerMock),
       setSocketService: vi.fn(),
       addTransport: vi.fn(),

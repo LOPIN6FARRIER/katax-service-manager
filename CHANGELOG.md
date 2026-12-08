@@ -25,6 +25,9 @@ with `katax.register()`. The connection-owning API keeps working but is deprecat
   - `katax.heartbeat({ app, port, redis, socket })`
   - `new RedisTransport(redisClient, options)`, `new CacheService(redisClient)`,
     `registerProjectInRedis(redisClient)`, `startHeartbeat(redisClient, opts, io)`
+- **`katax.logger.log(...values)`**: like `console.log`, any number of values of any type, no
+  `{ message }` object needed. Formatted with `util.format` (objects inspected, `%s`/`%d`/`%o`
+  placeholders) and logged at `info` level, transports included.
 - Exports: `KataxResource`, `HeartbeatOptions`, `RedisSource`, `SocketSource`,
   `toRedisCommandable()`, `toSocketEmitter()`, `DEPRECATION_DEADLINE`.
 
@@ -43,6 +46,10 @@ with `katax.register()`. The connection-owning API keeps working but is deprecat
   rest of the app used, stalling other commands for up to `blockTimeout`. The bridge now opens a
   dedicated duplicate connection in `start()` and closes it in `stop()` (which now returns a
   `Promise` that resolves once the read loop has exited; not awaiting it still works).
+- **`child()` loggers skipped transports.** A child created its own empty transport list, so its logs
+  (and the cron/WebSocket logs that now go through `katax.logger.child()`) never reached
+  `RedisTransport`/`TelegramTransport`. Children now deliver to the parent's transports, including ones
+  added after `child()`.
 - **Build failed when optional peers were installed.** `@ts-expect-error` on the `import('mysql2')`,
   `mongodb`, `redis`, `pg` and `dotenv` calls became "unused" (TS2578) once the peer and its types were present
   (pnpm installs them), and the call sites were type-checked against whatever version was installed. They now
