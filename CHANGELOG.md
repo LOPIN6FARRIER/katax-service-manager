@@ -43,6 +43,10 @@ with `katax.register()`. The connection-owning API keeps working but is deprecat
   rest of the app used, stalling other commands for up to `blockTimeout`. The bridge now opens a
   dedicated duplicate connection in `start()` and closes it in `stop()` (which now returns a
   `Promise` that resolves once the read loop has exited; not awaiting it still works).
+- **Build failed when optional peers were installed.** `@ts-expect-error` on the `import('mysql2')`,
+  `mongodb`, `redis`, `pg` and `dotenv` calls became "unused" (TS2578) once the peer and its types were present
+  (pnpm installs them), and the call sites were type-checked against whatever version was installed. They now
+  go through `importOptional()`, so `tsc` gives the same result with or without the peers.
 - **Cron and WebSocket logs bypassed transports.** Both services created their own `pino()` logger,
   so their logs never reached `RedisTransport`/`TelegramTransport`/the dashboard. They now log
   through the katax logger (connect/join/leave/disconnect lowered to `debug`).

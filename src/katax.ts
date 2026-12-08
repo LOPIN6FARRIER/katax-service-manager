@@ -1,4 +1,5 @@
 import { LoggerService } from './services/logger.service.js';
+import { importOptional } from './utils/import-optional.js';
 import { DatabaseService } from './services/database.service.js';
 import { CacheService } from './services/cache.service.js';
 import { RegistryService } from './services/registry.service.js';
@@ -209,8 +210,7 @@ export class Katax {
   private async doInit(config?: KataxInitConfig): Promise<Katax> {
     if (config?.loadEnv) {
       try {
-        // @ts-expect-error - dotenv is an optional peer dependency
-        const dotenv = await import('dotenv');
+        const dotenv = await importOptional('dotenv');
         dotenv.config();
       } catch (error) {
         throw new KataxConfigError(
