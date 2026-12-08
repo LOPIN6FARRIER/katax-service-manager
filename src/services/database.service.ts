@@ -1,3 +1,4 @@
+import { importOptional } from '../utils/import-optional.js';
 import type {
   IDatabaseService,
   DatabaseConfig,
@@ -79,8 +80,7 @@ interface DatabaseAdapter {
 
 class PostgresAdapter implements DatabaseAdapter {
   public async init(config: DatabaseConfig): Promise<unknown> {
-    // @ts-expect-error - pg is an optional peer dependency
-    const { Pool } = await import('pg');
+    const { Pool } = await importOptional('pg');
 
     if (typeof config.connection === 'string') {
       const pool = new Pool({ connectionString: config.connection });
@@ -135,8 +135,7 @@ class PostgresAdapter implements DatabaseAdapter {
 
 class MySQLAdapter implements DatabaseAdapter {
   public async init(config: DatabaseConfig): Promise<unknown> {
-    // @ts-expect-error - mysql2 is an optional peer dependency
-    const mysql = await import('mysql2/promise');
+    const mysql = await importOptional('mysql2/promise');
 
     if (typeof config.connection === 'string') {
       const pool = mysql.createPool({
@@ -195,8 +194,7 @@ class MySQLAdapter implements DatabaseAdapter {
 
 class MongoAdapter implements DatabaseAdapter {
   public async init(config: DatabaseConfig): Promise<unknown> {
-    // @ts-expect-error - mongodb is an optional peer dependency
-    const { MongoClient } = await import('mongodb');
+    const { MongoClient } = await importOptional('mongodb');
 
     let uri: string;
     if (typeof config.connection === 'string') {
@@ -233,8 +231,7 @@ class MongoAdapter implements DatabaseAdapter {
 
 class RedisAdapter implements DatabaseAdapter {
   public async init(config: DatabaseConfig): Promise<unknown> {
-    // @ts-expect-error - redis is an optional peer dependency
-    const { createClient } = await import('redis');
+    const { createClient } = await importOptional('redis');
     const defaultReconnectStrategy = (retries: number) => Math.min(retries * 100, 3000);
 
     if (typeof config.connection === 'string') {
