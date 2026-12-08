@@ -80,4 +80,36 @@ describe('LoggerService', () => {
     expect(send.mock.calls[0][0]).not.toHaveProperty('broadcast');
     expect(send.mock.calls[0][0]).not.toHaveProperty('room');
   });
+
+  it('log() works like console.log: any values, no { message } needed', async () => {
+    const send = vi.fn(async () => undefined);
+    const logger = new LoggerService({ level: 'fatal' });
+    logger.addTransport({ name: 'mem', send });
+
+    logger.log('user', { id: 1, tags: ['a'] }, 'items:', 3);
+    logger.log('%s has %d items', 'cart', 2);
+
+    expect(send).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ level: 'info', message: "user { id: 1, tags: [ 'a' ] } items: 3" })
+    );
+    expect(send).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ message: 'cart has 2 items' })
+    );
+  });
+
+  it('child loggers deliver to the parent transports (also ones added later)', () => {
+    const send = vi.fn(async () => undefined);
+    const logger = new LoggerService({ level: 'fatal' });
+    logger.setAppName('app');
+    const child = logger.child({ component: 'katax:cron' });
+    logger.addTransport({ name: 'mem', send });
+
+    child.warn({ message: 'from child' });
+
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ level: 'warn', message: 'from child', appName: 'app' })
+    );
+  });
 });

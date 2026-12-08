@@ -18,6 +18,7 @@
 - `katax.register(name, { close, health })`: resources close last-registered-first, each with a timeout, and show up in `healthCheck()`
 - Graceful shutdown on SIGTERM/SIGINT with an overall timeout (`shutdownTimeoutMs`)
 - Pino-based structured logging with broadcast, transports (Redis, Telegram, callback) and child loggers
+- `katax.logger.log('anything', obj, 3)`: console.log-style logging, no `{ message }` object
 - Redis Stream Bridge, heartbeat and registration helpers that take your own node-redis / socket.io clients
 - Registry integration (HTTP or custom handler)
 - Lifecycle hooks (`beforeInit`, `afterInit`, `beforeShutdown`, `afterShutdown`, `onError`)

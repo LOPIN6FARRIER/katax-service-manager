@@ -1,3 +1,4 @@
+import { format } from 'util';
 import pino, { type Logger as PinoLogger } from 'pino';
 import type {
   ILoggerService,
@@ -52,6 +53,8 @@ export class LoggerService implements ILoggerService {
   private socketService: IWebSocketService | null = null;
   private transports: LogTransport[] = [];
   private appName?: string;
+  /** Logger that owns the transports and app name (itself, or the parent of a child). */
+  private root: LoggerService = this;
 
   constructor(
     config?: LoggerConfig,
@@ -119,6 +122,20 @@ export class LoggerService implements ILoggerService {
         }
       })
     );
+  }
+
+  /**
+   * Like console.log: any number of values of any type, formatted with
+   * util.format (objects inspected, %s/%d/%o placeholders), logged at info
+   * level through pino and the transports.
+   *
+   * @example
+   * katax.logger.log('user', user, 'items:', items.length);
+   */
+  public log(...args: unknown[]): void {
+    const message = format(...args);
+    this.logger.info(message);
+    this.deliverToTransports('info', { message });
   }
 
   public setAppName(name: string): void {
@@ -238,16 +255,18 @@ export class LoggerService implements ILoggerService {
     data: Record<string, unknown>,
     config: LogConfig = {}
   ): void {
+    // Children deliver to the root logger's transports (added after child() too).
+    const root = this.root;
     const enriched = {
       ...data,
       level,
       timestamp: Date.now(),
-      ...(this.appName && { appName: this.appName }),
+      ...(root.appName && { appName: root.appName }),
     };
 
     const { persist } = config;
 
-    for (const t of this.transports) {
+    for (const t of root.transports) {
       try {
         if (persist === false) continue;
 
@@ -268,7 +287,14 @@ export class LoggerService implements ILoggerService {
 
   public child(bindings: Record<string, unknown>): ILoggerService {
     const childPinoLogger = this.logger.child(bindings);
-    return new LoggerService(undefined, childPinoLogger, this.broadcastEnabled, this.socketService);
+    const child = new LoggerService(
+      undefined,
+      childPinoLogger,
+      this.broadcastEnabled,
+      this.socketService
+    );
+    child.root = this.root;
+    return child;
   }
 
   public getPinoLogger(): PinoLogger {
