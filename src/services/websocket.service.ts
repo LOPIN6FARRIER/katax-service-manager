@@ -1,9 +1,12 @@
 import { Server as SocketIOServer } from 'socket.io';
 import type { Server as HttpServer } from 'http';
-import pino from 'pino';
-import type { IWebSocketConnection, IWebSocketService, WebSocketConfig } from '../types.js';
-
-const logger = pino({ name: 'katax:websocket' });
+import type {
+  ILoggerService,
+  IWebSocketConnection,
+  IWebSocketService,
+  WebSocketConfig,
+} from '../types.js';
+import { toPinoStyleLogger, type PinoStyleLogger } from '../utils/adapters.js';
 
 /**
  * WebSocket service implementation using Socket.IO
@@ -14,8 +17,11 @@ export class WebSocketService implements IWebSocketService {
   private readonly config: WebSocketConfig;
   private initialized = false;
 
-  constructor(config?: WebSocketConfig) {
+  private readonly log: PinoStyleLogger;
+
+  constructor(config?: WebSocketConfig, logger?: ILoggerService) {
     this.config = config ?? {};
+    this.log = toPinoStyleLogger('katax:websocket', logger);
   }
 
   /**
@@ -44,13 +50,13 @@ export class WebSocketService implements IWebSocketService {
             });
 
       if (this.config.httpServer) {
-        logger.info('Attaching Socket.IO to existing HTTP server');
+        this.log.info('Attaching Socket.IO to existing HTTP server');
         this.io = new SocketIOServer(this.config.httpServer as HttpServer, {
           cors: corsConfig,
         });
       } else {
         const port = this.config.port ?? 3001;
-        logger.info({ port }, 'Creating standalone Socket.IO server');
+        this.log.info({ port }, 'Creating standalone Socket.IO server');
         this.io = new SocketIOServer(port, {
           cors: corsConfig,
         });
@@ -88,22 +94,22 @@ export class WebSocketService implements IWebSocketService {
       }
 
       this.io.on('connection', (socket) => {
-        logger.info({ socketId: socket.id }, 'WebSocket client connected');
+        this.log.debug({ socketId: socket.id }, 'WebSocket client connected');
 
         socket.on('join-room', (room: string) => {
           socket.join(room);
-          logger.info({ socketId: socket.id, room }, 'Client joined room');
+          this.log.debug({ socketId: socket.id, room }, 'Client joined room');
           socket.emit('room-joined', { room });
         });
 
         socket.on('leave-room', (room: string) => {
           socket.leave(room);
-          logger.info({ socketId: socket.id, room }, 'Client left room');
+          this.log.debug({ socketId: socket.id, room }, 'Client left room');
           socket.emit('room-left', { room });
         });
 
         socket.on('disconnect', () => {
-          logger.info({ socketId: socket.id }, 'WebSocket client disconnected');
+          this.log.debug({ socketId: socket.id }, 'WebSocket client disconnected');
         });
       });
 

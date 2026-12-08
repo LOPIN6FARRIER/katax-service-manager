@@ -1,7 +1,7 @@
 {
   "name": "katax-service-manager",
-  "version": "0.6.2",
-  "description": "Runtime service container for Node.js applications - manages config, logging, database pools, and WebSocket services",
+  "version": "0.7.0",
+  "description": "App lifecycle for Node.js services - config, logging, graceful shutdown and health checks for the resources your app registers",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

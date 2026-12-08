@@ -2,6 +2,89 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.7.0] - 2026-12-08
+
+katax-service-manager now owns the **app lifecycle** (config/env, logger, init, graceful shutdown,
+health checks) and no longer needs to own the connections. Apps create their own clients (pg Pool,
+node-redis, socket.io, cron) — `katax-cli` 1.8 generates them in `src/infra/` — and register them
+with `katax.register()`. The connection-owning API keeps working but is deprecated.
+
+### ✨ Added
+
+- **`katax.register(name, { close, health, timeoutMs })`** — registers any resource the app owns.
+  On shutdown resources close **one at a time, last registered first**, each bounded by `timeoutMs`
+  (default 5000). `health()` is included in `katax.healthCheck()` under `services.resources`
+  (throwing, returning `false` or timing out marks it unhealthy). Also `katax.unregister(name)` and
+  `katax.resources`.
+- **`shutdownTimeoutMs`** in `katax.init()` (default 15000): if a SIGTERM/SIGINT shutdown takes
+  longer, the process exits with code 1 instead of hanging until PM2 kills it.
+- **Bridge, heartbeat, registration, `RedisTransport` and `CacheService` accept native clients**:
+  a node-redis client (`createClient()`) and a socket.io `Server`, in addition to katax-managed
+  connections. New client-based forms:
+  - `katax.bridge({ redis, socket, appName, ... })`
+  - `katax.heartbeat({ app, port, redis, socket })`
+  - `new RedisTransport(redisClient, options)`, `new CacheService(redisClient)`,
+    `registerProjectInRedis(redisClient)`, `startHeartbeat(redisClient, opts, io)`
+- Exports: `KataxResource`, `HeartbeatOptions`, `RedisSource`, `SocketSource`,
+  `toRedisCommandable()`, `toSocketEmitter()`, `DEPRECATION_DEADLINE`.
+
+### 🐛 Fixed
+
+- **Shutdown order.** Databases were closed in parallel with sockets, and bridges/heartbeats were
+  stopped *after* Redis was already closed. Order is now: `hooks.beforeShutdown` (it used to run after databases were already closed) → `onShutdown` hooks → heartbeats and
+  bridges → registered resources (reverse order) → deprecated katax-managed cron → sockets →
+  databases → registry unregister → logger transports.
+- **Concurrent shutdowns** (SIGINT followed by SIGTERM) now share one run instead of closing
+  everything twice.
+- **Missing `'error'` listeners.** PostgreSQL pools and Redis clients created by
+  `katax.database()` had no `'error'` listener, so an idle pg client being dropped or a lost Redis
+  connection re-threw the event and **crashed the process**. They now log through the katax logger.
+- **Bridge blocked the shared Redis connection.** `XREADGROUP BLOCK` ran on the same connection the
+  rest of the app used, stalling other commands for up to `blockTimeout`. The bridge now opens a
+  dedicated duplicate connection in `start()` and closes it in `stop()` (which now returns a
+  `Promise` that resolves once the read loop has exited; not awaiting it still works).
+- **Cron and WebSocket logs bypassed transports.** Both services created their own `pino()` logger,
+  so their logs never reached `RedisTransport`/`TelegramTransport`/the dashboard. They now log
+  through the katax logger (connect/join/leave/disconnect lowered to `debug`).
+
+### ⚠️ Deprecated — removed in 1.0.0, not before **2027-03-08**
+
+Each emits a Node `DeprecationWarning` **once per process** (code in parentheses; silence with
+`--no-deprecation`) and is marked `@deprecated` in the types:
+
+| Deprecated | Replacement |
+|---|---|
+| `katax.database()` (`KATAX_DEP_DATABASE`) | `src/infra/postgres.ts` / `src/infra/redis.ts` + `katax.register()` |
+| `katax.db()` (`KATAX_DEP_DB`) | import `pool` / `redis` from `src/infra/*` |
+| `katax.socket()` (`KATAX_DEP_SOCKET`), `katax.ws()` (`KATAX_DEP_WS`) | `src/infra/socket.ts` (socket.io `Server`) |
+| `katax.cron()` (`KATAX_DEP_CRON`), `katax.cronService` (`KATAX_DEP_CRON_SERVICE`) | `src/infra/cron.ts` (node-cron + Redis lock) |
+| `katax.cache()` (`KATAX_DEP_CACHE`) | `new CacheService(redisClient)` |
+| `katax.bridge(redisName, socketName, config)` (`KATAX_DEP_BRIDGE_NAMES`) | `katax.bridge({ redis, socket, appName })` |
+| `katax.heartbeat(opts, redisName, socketName)` (`KATAX_DEP_HEARTBEAT_NAMES`) | `katax.heartbeat({ ...opts, redis, socket })` |
+| Types `DatabaseConfig`, `IDatabaseService`, `ISqlDatabase`, `IMongoDatabase`, `IRedisDatabase`, `WebSocketConfig` | the native client types (`pg.Pool`, `RedisClientType`, `socket.io` `Server`) |
+
+MySQL and MongoDB support goes away with `katax.database()` in 1.0.0; katax-cli does not generate
+them.
+
+### Migration
+
+1. Update to `katax-service-manager@^0.7.0` and `katax-cli@^1.8.0`.
+2. In the API: `katax add infra http postgres` (plus `redis`, `cron`, `socket` as needed). It writes
+   `src/infra/<module>.ts` and prints the `npm install` line for anything missing.
+3. In `src/index.ts`, replace `await katax.database(...)` / `katax.socket(...)` with the generated
+   `connectPostgres()`, `connectRedis()`, `createSocketServer()`; each registers itself with katax.
+   Start the HTTP server with `listen(createServer(app), PORT)` from `src/infra/http.ts` **after**
+   the other resources, so it closes first. With Socket.IO on the same port, call
+   `createSocketServer(server)` after `listen()`.
+4. `src/shared/db.ts`: `katax add infra postgres` rewrites it when it still uses `katax.db()`.
+   `db().query<Row[]>()` and `withTransaction()` keep the same API, so repositories don't change.
+5. Replace `katax.cron({...})` with `schedule({...})` from `src/infra/cron.ts` (with Redis it takes a
+   per-job lock, so a job runs once across PM2 instances).
+6. Bridge/heartbeat: `katax.bridge({ redis: getRedis(), socket: getIo(), appName })` and
+   `katax.heartbeat({ app, port, redis: getRedis(), socket: getIo() })`.
+7. In `ecosystem.config.cjs`, set `kill_timeout` above `shutdownTimeoutMs` (PM2's default is 1.6s).
+8. Run once with `node --trace-deprecation` to find any call left.
+
 ## [0.6.2] - 2026-11-20
 
 ### 🐛 Fixed — numeric Redis args rejected by node-redis

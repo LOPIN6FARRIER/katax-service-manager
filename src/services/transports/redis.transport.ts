@@ -1,4 +1,9 @@
-import type { LogTransport, LogEntry, IRedisDatabase } from '../../types.js';
+import type { LogTransport, LogEntry } from '../../types.js';
+import {
+  toRedisCommandable,
+  type RedisCommandable,
+  type RedisSource,
+} from '../../utils/adapters.js';
 
 /**
  * Options for RedisTransport
@@ -69,14 +74,14 @@ export class RedisTransport implements LogTransport {
   private readonly getStreamKey: (log: LogEntry) => string;
   private readonly formatter?: ((log: LogEntry) => Record<string, string>) | undefined;
   private readonly maxLen?: number | undefined;
+  private readonly db: RedisCommandable;
 
-  constructor(
-    private readonly db: IRedisDatabase,
-    optionsOrKey?: string | RedisTransportOptions
-  ) {
+  /** `source`: a node-redis client (createClient()) or a katax-managed Redis connection. */
+  constructor(source: RedisSource, optionsOrKey?: string | RedisTransportOptions) {
     const options: RedisTransportOptions =
       typeof optionsOrKey === 'string' ? { streamKey: optionsOrKey } : (optionsOrKey ?? {});
 
+    this.db = toRedisCommandable(source);
     this.name = options.name ?? 'redis';
     this.formatter = options.format;
     this.maxLen = options.maxLen;
@@ -113,7 +118,19 @@ export class RedisTransport implements LogTransport {
    * Used when no custom format is provided
    */
   private defaultFormat(log: LogEntry): Record<string, string> {
-    const { message, broadcast, room, persist, skipTransport, skipTelegram, skipRedis, level, timestamp, appName, ...metadata } = log;
+    const {
+      message,
+      broadcast,
+      room,
+      persist,
+      skipTransport,
+      skipTelegram,
+      skipRedis,
+      level,
+      timestamp,
+      appName,
+      ...metadata
+    } = log;
 
     const fields: Record<string, string> = {
       level: level ?? 'info',

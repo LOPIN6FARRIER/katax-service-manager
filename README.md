@@ -3,27 +3,28 @@
 [![npm version](https://img.shields.io/npm/v/katax-service-manager.svg)](https://www.npmjs.com/package/katax-service-manager)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-**Runtime service container for Node.js applications** - Manages shared services like config, logging, database pools, caching, and WebSocket connections with a singleton pattern.
+**App lifecycle for Node.js services** - config/env, Pino logging, graceful shutdown and health checks for the resources your app creates and registers.
 
-**Version**: 0.6.1 | **Node**: >= 18
+**Version**: 0.7.0 | **Node**: >= 18
+
+> **0.7.0:** katax no longer needs to own your connections. Create the pg Pool, node-redis client,
+> socket.io Server and cron jobs in your app (`katax-cli` generates them in `src/infra/`) and register
+> them with `katax.register()`. `katax.database()`, `db()`, `socket()`, `ws()`, `cron()` and `cache()`
+> still work but are **deprecated** and will be removed in 1.0.0, not before **2027-03-08**. See the
+> [CHANGELOG](./CHANGELOG.md) for the migration steps.
 
 ## Features
 
-- Singleton or isolated instances (`Katax.getInstance()` or `new Katax()`)
-- Pino-based structured logging with broadcast, transports, and child loggers
-- Database connection pools for PostgreSQL, MySQL, MongoDB, and Redis
-- High-level Redis cache with JSON serialization and pattern-based clear
-- Cron job management with dynamic add/remove/start/stop
-- WebSocket real-time communication via Socket.IO
-- Redis Stream Bridge for log streaming
-- Heartbeat system for service presence
+- `katax.register(name, { close, health })`: resources close last-registered-first, each with a timeout, and show up in `healthCheck()`
+- Graceful shutdown on SIGTERM/SIGINT with an overall timeout (`shutdownTimeoutMs`)
+- Pino-based structured logging with broadcast, transports (Redis, Telegram, callback) and child loggers
+- Redis Stream Bridge, heartbeat and registration helpers that take your own node-redis / socket.io clients
 - Registry integration (HTTP or custom handler)
 - Lifecycle hooks (`beforeInit`, `afterInit`, `beforeShutdown`, `afterShutdown`, `onError`)
-- Override system for testing/mocking
 - Environment variable helpers with type inference
-- Health check API
-- Transport system for log persistence (Redis, Telegram, custom callback)
+- Override system for testing/mocking
 - Full TypeScript support
+- Deprecated (until 1.0.0): database pools (PostgreSQL, MySQL, MongoDB, Redis), cache, cron and WebSocket managed by katax
 
 ## Installation
 
@@ -36,47 +37,42 @@ npm install katax-service-manager
 Install only what you use. Every integration is loaded lazily on first use, so `import { katax } from 'katax-service-manager'` works with none of them installed (also under pnpm's strict `node_modules`).
 
 ```bash
-npm install pg               # PostgreSQL
-npm install mysql2           # MySQL
-npm install mongodb          # MongoDB
-npm install redis            # Redis (cache, streams, pub/sub)
-npm install socket.io        # WebSocket
-npm install node-cron        # Cron jobs
 npm install dotenv           # Auto-load .env
 npm install pino-pretty      # Pretty-print logs in development
+# Only for the deprecated katax-managed connections:
+npm install pg mysql2 mongodb redis socket.io node-cron
 ```
 
 ## Quick Start
 
 ```typescript
+import { createServer } from 'http';
+import pg from 'pg';
 import { katax } from 'katax-service-manager';
+import app from './app.js';
 
-await katax.init({ loadEnv: true });
+await katax.init({ loadEnv: true, shutdownTimeoutMs: 10_000 });
 
-// Create database connection
-const db = await katax.database({
-  name: 'main',
-  type: 'postgresql',
-  connection: {
-    host: 'localhost',
-    user: 'admin',
-    password: 'secret',
-    database: 'myapp',
-  },
+// Your app creates the client; katax closes it on shutdown and checks it in healthCheck()
+const pool = new pg.Pool({ host: katax.envRequired('DB_HOST'), /* ... */ });
+pool.on('error', (err) => katax.logger.error({ message: 'PostgreSQL pool error', err }));
+katax.register('postgres', {
+  close: () => pool.end(),
+  health: async () => { await pool.query('SELECT 1'); },
 });
 
-// Query
-const users = await db.query('SELECT * FROM users WHERE active = $1', [true]);
+// Register the HTTP server last: it closes first, before the pools its requests use
+const server = createServer(app).listen(3000);
+katax.register('http', {
+  close: () => new Promise((resolve) => server.close(() => resolve(undefined))),
+});
 
-// Logger
-katax.logger.info({ message: 'App started', users: users.length });
-
-// Graceful shutdown: init() already registers SIGTERM/SIGINT handlers
-// that call katax.shutdown() and exit. Add your own cleanup with onShutdown().
-katax.onShutdown(async () => { /* close custom resources */ });
+katax.logger.info({ message: 'App started' });
 ```
 
-`katax.database({ type: 'postgresql' | 'mysql' })` is typed as `ISqlDatabase`, so `db.query()` is available directly (see [Typed Database Access](#typed-database-access)).
+`katax-cli` generates these modules for you (`src/infra/http.ts`, `postgres.ts`, `redis.ts`, `socket.ts`,
+`cron.ts`), including error listeners, a Redis lock for cron jobs across PM2 instances and HTTP
+draining on shutdown: `katax add infra postgres redis cron`.
 
 ## Core Concepts
 
@@ -111,16 +107,21 @@ console.log(db1 === db2); // true
 
 ### Graceful Shutdown
 
-`katax.init()` registers `SIGTERM` and `SIGINT` handlers that run `katax.shutdown()` and then `process.exit(0)`. You don't need your own `process.on('SIGTERM')`. To shut down manually:
+`katax.init()` registers `SIGTERM` and `SIGINT` handlers that run `katax.shutdown()` and then `process.exit(0)` (or `process.exit(1)` if it takes longer than `shutdownTimeoutMs`, default 15000). You don't need your own `process.on('SIGTERM')`. Shutdown order:
+
+1. `hooks.beforeShutdown`, then `onShutdown()` hooks
+2. heartbeats and bridges
+3. registered resources, last registered first, one at a time, each bounded by its `timeoutMs` (default 5000)
+4. deprecated katax-managed cron, sockets, then databases
+5. registry unregister and logger transports
 
 ```typescript
-await katax.shutdown(); // Closes all databases, WebSockets, bridges, heartbeats, stops cron
-
-// Register custom shutdown hooks
-katax.onShutdown(async () => {
-  await closeCustomConnection();
-});
+katax.register('queue', { close: () => worker.close(), timeoutMs: 20_000 });
+katax.onShutdown(async () => { /* runs first */ });
+await katax.shutdown(); // concurrent calls share one run
 ```
+
+With PM2, set `kill_timeout` above `shutdownTimeoutMs` (PM2's default is 1.6s).
 
 ## Environment Helpers
 
@@ -267,6 +268,8 @@ interface LogTransport {
 
 ## Database Service
 
+> **Deprecated since 0.7.0** (removed in 1.0.0, not before 2027-03-08): create the client in your app and use `katax.register()`.
+
 ### PostgreSQL
 
 ```typescript
@@ -346,6 +349,8 @@ const sql2 = (katax.db('main') as DatabaseService).asSql(); // throws if 'main' 
 
 ## Cache Service
 
+> **Deprecated since 0.7.0** (removed in 1.0.0, not before 2027-03-08): create the client in your app and use `katax.register()`.
+
 High-level Redis wrapper with automatic JSON serialization:
 
 ```typescript
@@ -378,6 +383,8 @@ const stats = await cache.stats();
 
 ## Cron Service
 
+> **Deprecated since 0.7.0** (removed in 1.0.0, not before 2027-03-08): create the client in your app and use `katax.register()`.
+
 Requires `node-cron`, which is loaded on the first `katax.cron()` call. `katax.cron()` returns a `Promise<void>`: `await` it so invalid schedules or a missing `node-cron` surface at the call site.
 
 ```typescript
@@ -403,6 +410,8 @@ katax.cronService.stopAll();
 ```
 
 ## WebSocket Service
+
+> **Deprecated since 0.7.0** (removed in 1.0.0, not before 2027-03-08): create the client in your app and use `katax.register()`.
 
 Requires `socket.io`, loaded on the first `katax.socket()` call. Use `port` for a standalone server, or `httpServer` to share the port with Express:
 
@@ -453,6 +462,16 @@ await ws.close();
 ```
 
 ## Redis Stream Bridge
+
+Pass your own clients (node-redis, socket.io `Server`); the bridge opens a dedicated duplicate connection for `XREADGROUP BLOCK` and closes it on `stop()`:
+
+```typescript
+const bridge = katax.bridge({ redis: redisClient, socket: io, appName: katax.appName });
+await bridge.start();
+katax.heartbeat({ app: katax.appName, port: 3000, redis: redisClient, socket: io });
+```
+
+The name-based forms below (`katax.bridge('redis', 'main', config)`, `katax.heartbeat(opts, 'redis')`) are deprecated.
 
 Streams logs from Redis to WebSocket in real-time:
 

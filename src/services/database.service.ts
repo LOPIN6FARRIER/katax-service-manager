@@ -318,7 +318,15 @@ export class DatabaseService implements IDatabaseService {
   private initialized = false;
   private adapter: DatabaseAdapter | null = null;
 
-  constructor(config: DatabaseConfig) {
+  /**
+   * @param onError - receives runtime errors emitted by the pool/client
+   *   (idle pg client dropped, Redis connection lost). Without a listener,
+   *   node-redis and pg re-throw 'error' events and crash the process.
+   */
+  constructor(
+    config: DatabaseConfig,
+    private readonly onError?: (error: unknown) => void
+  ) {
     this.config = config;
   }
 
@@ -333,6 +341,7 @@ export class DatabaseService implements IDatabaseService {
     try {
       this.adapter = this.createAdapter(this.config.type);
       this.pool = await this.adapter.init(this.config);
+      this.attachErrorListener();
 
       this.initialized = true;
     } catch (error) {
@@ -340,6 +349,19 @@ export class DatabaseService implements IDatabaseService {
         `Failed to initialize database: ${error instanceof Error ? error.message : String(error)}`
       );
     }
+  }
+
+  private attachErrorListener(): void {
+    if (this.config.type !== 'postgresql' && this.config.type !== 'redis') return;
+    const pool = this.pool;
+    if (!isObject(pool) || typeof pool['on'] !== 'function') return;
+    const name = this.config.name;
+    const report =
+      this.onError ??
+      ((error: unknown) => {
+        console.error(`[katax] ${this.config.type} '${name}' connection error:`, error);
+      });
+    (pool['on'] as (event: string, listener: (error: unknown) => void) => void)('error', report);
   }
 
   private createAdapter(type: DatabaseConfig['type']): DatabaseAdapter {

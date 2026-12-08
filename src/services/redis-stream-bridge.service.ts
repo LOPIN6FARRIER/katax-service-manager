@@ -1,9 +1,14 @@
-import type {
-  ILoggerService,
-  IRedisDatabase,
-  IWebSocketConnection,
-  IWebSocketService,
-} from '../types.js';
+import type { ILoggerService, IWebSocketConnection } from '../types.js';
+import {
+  openDedicatedRedis,
+  toRedisCommandable,
+  toSocketEmitter,
+  type DedicatedRedisConnection,
+  type RedisCommandable,
+  type RedisSource,
+  type SocketEmitter,
+  type SocketSource,
+} from '../utils/adapters.js';
 
 type RedisStreamEntry = [id: string, fields: string[]];
 type RedisStreamResponse = Array<[streamKey: string, entries: RedisStreamEntry[]]>;
@@ -66,12 +71,18 @@ export interface RedisStreamBridgeConfig {
  * - Project-specific subscriptions (rooms)
  * - Historical log retrieval
  *
+ * `redis` and `socket` can be native clients (node-redis `createClient()`,
+ * socket.io `Server`) or katax-managed connections. XREADGROUP BLOCK runs on
+ * a dedicated duplicate of the Redis client opened by start() and closed by
+ * stop(), so it never stalls the app's shared connection.
+ *
  * @example
- * const bridge = new RedisStreamBridgeService(redisDb, socket, {
+ * const bridge = new RedisStreamBridgeService(redisClient, io, {
  *   appName: 'trade-alerts',
  *   streamKey: 'katax:logs'
  * });
  * await bridge.start();
+ * katax.register('log-bridge', { close: () => bridge.stop() });
  */
 export class RedisStreamBridgeService {
   private running = false;
@@ -83,13 +94,19 @@ export class RedisStreamBridgeService {
   private readonly consumer: string;
   private readonly maxRetries: number;
   private consecutiveRetries = 0;
+  private readonly redis: RedisCommandable;
+  private readonly socket: SocketEmitter;
+  private blocking: DedicatedRedisConnection | null = null;
+  private loopPromise: Promise<void> | null = null;
 
   constructor(
-    private readonly redis: IRedisDatabase,
-    private readonly socket: IWebSocketService,
+    private readonly redisSource: RedisSource,
+    socket: SocketSource,
     config: RedisStreamBridgeConfig,
     private readonly logger?: ILoggerService
   ) {
+    this.redis = toRedisCommandable(redisSource);
+    this.socket = toSocketEmitter(socket);
     this.appName = config.appName;
     this.streamKey = config.streamKey ?? 'katax:logs';
     this.group = config.group ?? `katax-bridge-${config.appName}`;
@@ -148,7 +165,8 @@ export class RedisStreamBridgeService {
   private async loop(): Promise<void> {
     while (this.running) {
       try {
-        const result = (await this.redis.redis(
+        const reader = this.blocking?.commands ?? this.redis;
+        const result = (await reader.redis(
           'XREADGROUP',
           'GROUP',
           this.group,
@@ -194,6 +212,10 @@ export class RedisStreamBridgeService {
           }
         }
       } catch (err: unknown) {
+        // stop() disconnects the dedicated connection, which rejects the
+        // pending XREADGROUP - that's the expected way out, not an error.
+        if (!this.running) break;
+
         const message = err instanceof Error ? err.message : String(err);
         const isNoGroup = message.includes('NOGROUP');
 
@@ -311,16 +333,36 @@ export class RedisStreamBridgeService {
     }
 
     this.running = true;
+    this.blocking = await openDedicatedRedis(this.redisSource, (err) =>
+      this.logger?.warn({ message: 'RedisStreamBridge dedicated connection error', err })
+    );
+    if (!this.blocking.dedicated) {
+      this.logger?.warn({
+        message:
+          'RedisStreamBridge could not duplicate the Redis client; XREADGROUP BLOCK will share the connection. Pass a node-redis client to avoid stalling other commands.',
+      });
+    }
     await this.ensureGroup();
     this.attachSocketHandlers();
-    void this.loop();
+    this.loopPromise = this.loop();
   }
 
   /**
-   * Stop the bridge
+   * Stop the bridge: ends the read loop and closes its dedicated connection.
+   * Resolves once the loop has exited (callers that don't await still work).
    */
-  public stop(): void {
+  public async stop(): Promise<void> {
+    if (!this.running && !this.loopPromise) return;
     this.running = false;
+    const blocking = this.blocking;
+    this.blocking = null;
+    try {
+      await blocking?.close();
+    } catch (err) {
+      this.logger?.warn({ message: 'RedisStreamBridge failed to close its connection', err });
+    }
+    await this.loopPromise;
+    this.loopPromise = null;
   }
 
   /**

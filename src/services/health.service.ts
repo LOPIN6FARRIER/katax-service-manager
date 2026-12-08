@@ -3,13 +3,30 @@ import type {
   ICronService,
   IDatabaseService,
   IWebSocketService,
+  KataxResource,
 } from '../types.js';
+
+export const DEFAULT_RESOURCE_TIMEOUT_MS = 5000;
+
+/** Rejects if `promise` doesn't settle within `ms`. */
+export async function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms}ms`)), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export class HealthService {
   public async check(
     databases: Map<string, IDatabaseService>,
     sockets: Map<string, IWebSocketService>,
-    cronService: ICronService | null
+    cronService: ICronService | null,
+    resources: ReadonlyArray<{ name: string; resource: KataxResource }> = []
   ): Promise<HealthCheckResult> {
     const result: HealthCheckResult = {
       status: 'healthy',
@@ -17,6 +34,7 @@ export class HealthService {
         databases: {},
         sockets: {},
         cron: true,
+        resources: {},
       },
       timestamp: Date.now(),
     };
@@ -63,14 +81,40 @@ export class HealthService {
       }
     }
 
+    await Promise.all(
+      resources
+        .filter(({ resource }) => typeof resource.health === 'function')
+        .map(async ({ name, resource }) => {
+          let ok: boolean;
+          try {
+            const value = await withTimeout(
+              Promise.resolve(resource.health!()),
+              resource.timeoutMs ?? DEFAULT_RESOURCE_TIMEOUT_MS,
+              `health('${name}')`
+            );
+            ok = value !== false;
+          } catch {
+            ok = false;
+          }
+          result.services.resources[name] = ok;
+        })
+    );
+
     const allDbsHealthy = Object.values(result.services.databases).every((v) => v);
     const allSocketsHealthy = Object.values(result.services.sockets).every((v) => v);
 
-    if (!allDbsHealthy || !allSocketsHealthy || !result.services.cron) {
+    const allResourcesHealthy = Object.values(result.services.resources).every((v) => v);
+
+    if (!allDbsHealthy || !allSocketsHealthy || !result.services.cron || !allResourcesHealthy) {
       result.status = 'degraded';
     }
 
-    if (databases.size > 0 && !Object.values(result.services.databases).some((v) => v)) {
+    // Unhealthy when there is something to check and every check failed.
+    const checks = [
+      ...Object.values(result.services.databases),
+      ...Object.values(result.services.resources),
+    ];
+    if (checks.length > 0 && !checks.some((v) => v)) {
       result.status = 'unhealthy';
     }
 
